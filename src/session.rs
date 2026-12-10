@@ -705,9 +705,9 @@ fn run_out_thread(
         set_attached(&state);
 
         // Toggling the size makes ConPTY re-emit the whole screen, restoring
-        // TUIs that kept running while detached. Done without the pty lock: the
-        // redraw can fill the output pipe and the forward loop below must stay
-        // free to drain it.
+        // TUIs that kept running while detached. This is the only repaint on
+        // reattach: clients must not do one of their own, or ConPTY reflows the
+        // screen twice while the app is still redrawing from the first.
         if needs_repaint.swap(false, Ordering::Relaxed) {
             let (hpc, c, r) = {
                 let p = pty.lock().unwrap();
@@ -718,8 +718,7 @@ fn run_out_thread(
                     let _ = ResizePseudoConsole(hpc, COORD { X: c as i16, Y: (r - 1) as i16 });
                     // Let the hosted app observe the shrink before restoring.
                     // Sent back to back it sees only the final size and skips
-                    // the redraw, leaving the bottom row stale (the console
-                    // client's force_repaint waits for the same reason).
+                    // the redraw, leaving the bottom row stale.
                     thread::sleep(Duration::from_millis(120));
                     // Restore with retries: a failed restore would leave the
                     // session one row short until the next resize request.

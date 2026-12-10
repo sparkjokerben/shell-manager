@@ -163,7 +163,7 @@ fn main() -> Result<()> {
                 eprintln!("start failed: {}", resp.error);
                 std::process::exit(1);
             }
-            attach_session(&name, &resp, false)
+            attach_session(&name, &resp)
         }
         Cmd::Detach { name } => {
             let name = resolve(name)?;
@@ -314,7 +314,7 @@ fn attach_or_create(name: &str, wsl: bool) -> Result<()> {
     let (cols, rows) = current_size();
     let resp = request_sized(Op::Continue, name, None, cols, rows)?;
     if resp.ok {
-        return attach_session(name, &resp, true);
+        return attach_session(name, &resp);
     }
 
     // A session that is gone (never existed, or its shell exited) is created on
@@ -333,7 +333,7 @@ fn attach_or_create(name: &str, wsl: bool) -> Result<()> {
         if started.error.contains("already exists") {
             let retried = request_sized(Op::Continue, name, None, cols, rows)?;
             if retried.ok {
-                return attach_session(name, &retried, true);
+                return attach_session(name, &retried);
             }
             eprintln!("attach failed: {}", retried.error);
             std::process::exit(1);
@@ -341,16 +341,12 @@ fn attach_or_create(name: &str, wsl: bool) -> Result<()> {
         eprintln!("start failed: {}", started.error);
         std::process::exit(1);
     }
-    attach_session(name, &started, false)
+    attach_session(name, &started)
 }
 
-/// `repaint` is true when reattaching to an existing session: its screen was
-/// being drained while detached, so the app must redraw. A fresh session has
-/// just been created and needs no size toggle (which can disturb a TUI that is
-/// starting up).
-fn attach_session(name: &str, resp: &protocol::Response, repaint: bool) -> Result<()> {
+fn attach_session(name: &str, resp: &protocol::Response) -> Result<()> {
     let (pipe_out, pipe_in, mouse) = extract_pipes(&resp.data);
-    if let Err(e) = attach(name, &pipe_out, &pipe_in, mouse, repaint) {
+    if let Err(e) = attach(name, &pipe_out, &pipe_in, mouse) {
         eprintln!(
             "attach failed: {:#}\nhint: if another window is attached to '{}', run `sm detach {}` there",
             e, name, name
@@ -432,36 +428,6 @@ fn current_size() -> (Option<u16>, Option<u16>) {
             (None, None)
         }
     }
-}
-
-/// Force the hosted app to redraw its whole screen after attaching.
-///
-/// Apps redraw when the window size changes, so shrink the pseudo console by a
-/// row and restore it. The pause between the two is essential: sent back to
-/// back, the app can see only the final size and skip the redraw, which leaves
-/// the last line of a TUI untouched - the screen then looks restored except for
-/// its bottom row.
-fn force_repaint(name: &str) {
-    let (Some(cols), Some(rows)) = current_size() else {
-        return;
-    };
-    if rows < 2 {
-        return;
-    }
-    let resize = |rows: u16| {
-        let req = Request {
-            op: Op::Resize,
-            name: name.to_string(),
-            wsl: None,
-            cols: Some(cols),
-            rows: Some(rows),
-        };
-        // Failures are non-fatal: the session may be gone already.
-        let _ = protocol::pipe_request(protocol::control_pipe(), &req);
-    };
-    resize(rows - 1);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    resize(rows);
 }
 
 /// Open one end of a session pipe with the required access.
@@ -1170,7 +1136,7 @@ fn filter_motion(data: &[u8], pending: &mut Vec<u8>) -> Vec<u8> {
     out
 }
 
-fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8, repaint: bool) -> Result<()> {
+fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8) -> Result<()> {
     let stdin = unsafe { GetStdHandle(STD_INPUT_HANDLE)? };
     let stdout = unsafe { GetStdHandle(STD_OUTPUT_HANDLE)? };
     let mut orig_in_mode: CONSOLE_MODE = CONSOLE_MODE(0);
@@ -1188,7 +1154,7 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8, repaint: bool) -
     };
 
     client_log(&format!(
-        "attach build={} pid={} has_console={} size={} in_mode={:#x} out_mode={:#x} mouse={} repaint={} stdin={} stdout={}",
+        "attach build={} pid={} has_console={} size={} in_mode={:#x} out_mode={:#x} mouse={} stdin={} stdout={}",
         CLIENT_BUILD,
         std::process::id(),
         has_console,
@@ -1196,7 +1162,6 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8, repaint: bool) -
         orig_in_mode.0,
         orig_out_mode.0,
         mouse,
-        repaint,
         stdin.0,
         stdout.0,
     ));
@@ -1225,17 +1190,10 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8, repaint: bool) -
     let h_out = open_pipe(pipe_out, GENERIC_READ.0)?;
     let h_in = open_pipe(pipe_in, GENERIC_WRITE.0)?;
 
-    // A reattach needs a forced full-screen redraw: while detached the app kept
-    // running against a drained output pipe. A freshly created session must not
-    // be resized here - the toggle can race a TUI that is starting up and leave
-    // its bottom rows overwritten.
-    if repaint {
-        let repaint_name = name.to_string();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            force_repaint(&repaint_name);
-        });
-    }
+    // Reattaching is repainted once, by the session's own `needs_repaint`
+    // toggle before it starts forwarding. A second shrink/restore here would
+    // reflow the screen a second time, right when the app is already redrawing
+    // and the user is typing.
 
     // Put the local console into raw mode so input passes through byte-for-byte.
     let mut raw_in_mode = CONSOLE_MODE(0);
