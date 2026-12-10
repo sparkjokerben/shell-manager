@@ -1,0 +1,340 @@
+.terminal-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminal-head {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px 11px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.terminal-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.terminal-title h1 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--parchment);
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-instance {
+  color: var(--muted-deep);
+  font-size: 11px;
+}
+
+.terminal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+.connection-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.connection-readout[data-phase="connected"] .signal-lamp {
+  background: var(--ice);
+}
+
+.connection-readout[data-phase="connecting"] .signal-lamp {
+  background: var(--brass);
+  animation: lamp-pulse 1.2s steps(2, end) infinite;
+}
+
+.connection-readout[data-phase="disconnected"] .signal-lamp {
+  background: var(--muted-deep);
+  box-shadow: none;
+}
+
+.connection-readout[data-phase="error"] .signal-lamp {
+  background: var(--oxide);
+  box-shadow: 0 0 0 1px rgba(195, 101, 77, 0.32);
+}
+
+.terminal-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 12px;
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--line-strong);
+  background: var(--petrol-deep);
+  box-shadow: 0 18px 38px rgba(4, 10, 11, 0.16);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.terminal-frame.is-connected {
+  border-top-color: var(--ice);
+}
+
+.terminal-frame.is-connecting {
+  border-top-color: var(--brass);
+}
+
+.terminal-frame.is-error {
+  border-top-color: var(--oxide);
+}
+
+.terminal-frame:focus-within {
+  border-right-color: var(--ice);
+  border-bottom-color: var(--ice);
+  border-left-color: var(--ice);
+  box-shadow:
+    0 0 0 1px var(--ice-soft),
+    0 18px 38px rgba(4, 10, 11, 0.18);
+}
+
+.link-strip {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--petrol-soft);
+}
+
+.link-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.link-state {
+  flex: none;
+  color: var(--brass);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.terminal-frame.is-error .link-state {
+  color: var(--oxide-text);
+}
+
+.terminal-frame.is-disconnected .link-state {
+  color: var(--muted);
+}
+
+.link-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 9px 2px;
+  overflow: hidden;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+/* iOS 会对 font-size 小于 16px 的输入控件在聚焦时自动放大整页。
+   xterm 的隐藏 textarea 用于接收键盘输入，这里强制 16px 以阻止缩放。 */
+.terminal-host .xterm .xterm-helper-textarea {
+  font-size: 16px !important;
+}
+
+.terminal-host .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-color: var(--line) var(--petrol-deep);
+}
+
+.terminal-host .xterm-viewport::-webkit-scrollbar {
+  width: 10px;
+}
+
+.terminal-host .xterm-viewport::-webkit-scrollbar-track {
+  background: var(--petrol-deep);
+}
+
+.terminal-host .xterm-viewport::-webkit-scrollbar-thumb {
+  border: 3px solid var(--petrol-deep);
+  background: var(--line);
+}
+
+.terminal-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(24, 40, 43, 0.36);
+  color: var(--muted-deep);
+  font-size: 10.5px;
+}
+
+.terminal-foot-strong {
+  color: var(--ink-soft);
+}
+
+/* 移动端快捷键栏：默认隐藏，由触摸/窄屏媒体查询打开。 */
+.mobile-keys {
+  display: none;
+}
+
+.mobile-keys-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 6px calc(8px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px))
+    calc(8px + env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--line-soft);
+  background: var(--petrol-soft);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.mobile-keys-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-key {
+  flex: none;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--slate);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mobile-key-wide {
+  min-width: 56px;
+}
+
+.mobile-key:active {
+  border-color: var(--ice);
+  background: var(--slate-raised);
+  color: var(--parchment);
+}
+
+.mobile-keys-note {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 8px);
+  left: 8px;
+  z-index: 2;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--brass);
+  border-radius: var(--radius);
+  background: var(--slate-raised);
+  color: var(--parchment);
+  font-size: 11.5px;
+  line-height: 1.4;
+  box-shadow: 0 10px 26px rgba(4, 10, 11, 0.32);
+}
+
+@media (max-width: 760px) {
+  .terminal-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 9px;
+    padding-bottom: 9px;
+  }
+
+  .terminal-title h1 {
+    font-size: 21px;
+  }
+
+  .terminal-toolbar {
+    justify-content: flex-start;
+    width: 100%;
+    gap: 12px;
+  }
+
+  .connection-readout {
+    padding-right: 0;
+    border-right: 0;
+    margin-right: auto;
+  }
+
+  .terminal-frame {
+    margin-top: 9px;
+  }
+
+  .link-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .link-actions {
+    justify-content: flex-start;
+  }
+
+  .terminal-host {
+    padding: 6px 5px 0;
+  }
+}
+
+@media (hover: none), (max-width: 760px) {
+  .mobile-keys {
+    position: relative;
+    display: block;
+    flex: none;
+  }
+
+  /* 手机端屏幕空间有限，脚注信息价值低，隐藏以给终端让位。 */
+  .terminal-foot {
+    display: none;
+  }
+}
