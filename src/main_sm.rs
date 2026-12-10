@@ -474,7 +474,7 @@ fn open_pipe(name: &str, access: u32) -> Result<HANDLE> {
 
 /// Bumped whenever the client's input handling changes, so a stale attach is
 /// easy to spot in the banner.
-const CLIENT_BUILD: &str = "client 2026-10-27b";
+const CLIENT_BUILD: &str = "client 2026-12-10a";
 
 /// Appends a diagnostic line to %TEMP%\sm-client[-<instance>].log.
 ///
