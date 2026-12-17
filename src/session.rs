@@ -704,30 +704,20 @@ fn run_out_thread(
 
         set_attached(&state);
 
-        // Toggling the size makes ConPTY re-emit the whole screen, restoring
-        // TUIs that kept running while detached. This is the only repaint on
-        // reattach: clients must not do one of their own, or ConPTY reflows the
-        // screen twice while the app is still redrawing from the first.
+        // Reattaching repaints the hosted screen: ConPTY re-emits the whole
+        // screen when resized, and a resize to the *current* size does just
+        // that without changing any dimension. Toggling the size instead (as
+        // this used to) reflows the buffer and sends the app resize events, so
+        // a shell sitting at its prompt reprints it a row off on every
+        // reattach. This is the only repaint: clients must not do one of their
+        // own.
         if needs_repaint.swap(false, Ordering::Relaxed) {
             let (hpc, c, r) = {
                 let p = pty.lock().unwrap();
                 (p.hpc, p.cols, p.rows)
             };
-            if r > 1 {
-                unsafe {
-                    let _ = ResizePseudoConsole(hpc, COORD { X: c as i16, Y: (r - 1) as i16 });
-                    // Let the hosted app observe the shrink before restoring.
-                    // Sent back to back it sees only the final size and skips
-                    // the redraw, leaving the bottom row stale.
-                    thread::sleep(Duration::from_millis(120));
-                    // Restore with retries: a failed restore would leave the
-                    // session one row short until the next resize request.
-                    for _ in 0..3 {
-                        if ResizePseudoConsole(hpc, COORD { X: c as i16, Y: r as i16 }).is_ok() {
-                            break;
-                        }
-                    }
-                }
+            unsafe {
+                let _ = ResizePseudoConsole(hpc, COORD { X: c as i16, Y: r as i16 });
             }
         }
 

@@ -1201,9 +1201,9 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8) -> Result<()> {
     let h_in = open_pipe(pipe_in, GENERIC_WRITE.0)?;
 
     // Reattaching is repainted once, by the session's own `needs_repaint`
-    // toggle before it starts forwarding. A second shrink/restore here would
-    // reflow the screen a second time, right when the app is already redrawing
-    // and the user is typing.
+    // (a same-size ConPTY resize that re-emits the screen). A second repaint
+    // here would reflow the screen again right when the app is already
+    // redrawing and the user is typing.
 
     // Put the local console into raw mode so input passes through byte-for-byte.
     let mut raw_in_mode = CONSOLE_MODE(0);
