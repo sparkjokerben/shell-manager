@@ -833,13 +833,25 @@ fn without_client_modes(params: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Drop the DEC private mode switches the client owns from the PTY output.
+/// Whether `params` is the parameter list of an XTWINOPS text-area resize
+/// report (`8;rows;cols[;rows_px;cols_px]`).
+fn is_resize_report(params: &[u8]) -> bool {
+    params == b"8" || params.starts_with(b"8;")
+}
+
+/// Drop the sequences the local terminal must not act on from the PTY output.
 ///
-/// Only `CSI ? ... h|l` sequences are inspected; a sequence that also carries
+/// Two kinds are removed: DEC private mode switches the client owns (Win32
+/// input mode, `CSI ? 9001 h|l`) and the window-size report ConPTY emits
+/// (`CSI 8;rows;cols t`) whenever the pseudo console is resized. The report
+/// must not reach the local terminal: the reattach repaint shrinks the
+/// pseudo console by a row, and forwarding that report would resize the
+/// terminal itself, letting the size poller observe the transient one-row-short
+/// size and push it back into the session. A mode switch that also carries
 /// other modes is re-emitted without the owned ones, so the hosted app's mouse
 /// settings still reach the terminal. A sequence split across reads is held in
 /// `carry` until its final byte arrives.
-fn strip_client_modes(data: &[u8], carry: &mut Vec<u8>) -> Vec<u8> {
+fn strip_client_sequences(data: &[u8], carry: &mut Vec<u8>) -> Vec<u8> {
     let mut buf = Vec::with_capacity(carry.len() + data.len());
     buf.extend_from_slice(carry);
     buf.extend_from_slice(data);
@@ -853,34 +865,22 @@ fn strip_client_modes(data: &[u8], carry: &mut Vec<u8>) -> Vec<u8> {
             i += 1;
             continue;
         }
-        let rest = &buf[i..];
-        if rest.len() == 1 {
-            // A trailing ESC is the start of a sequence split across reads. It
-            // has no visible effect on its own, so holding it back cannot delay
-            // any output, and it lets the next read recognise `ESC [` as a
-            // whole - including a sequence that breaks right after the ESC.
-            carry.extend_from_slice(rest);
+        if i + 1 >= buf.len() {
+            // A trailing ESC starts a sequence split across reads. It has no
+            // visible effect on its own, so holding it back cannot delay any
+            // output, and it lets the next read see the sequence whole.
+            carry.extend_from_slice(&buf[i..]);
             break;
         }
-        if rest[1] != b'[' {
+        if buf[i + 1] != b'[' {
             out.push(buf[i]);
             i += 1;
             continue;
         }
-        if rest.len() == 2 || rest[2] != b'?' {
-            // `ESC [ X`: not a DEC private sequence. Hold only the `ESC [` that
-            // may still grow into one.
-            if rest.len() == 2 {
-                carry.extend_from_slice(rest);
-                break;
-            }
-            out.push(buf[i]);
-            i += 1;
-            continue;
-        }
-
-        let mut j = i + 3;
-        while j < buf.len() && (buf[j].is_ascii_digit() || buf[j] == b';') {
+        // CSI: parameter bytes (0x30-0x3f), optional intermediates
+        // (0x20-0x2f), then a final byte (0x40-0x7e).
+        let mut j = i + 2;
+        while j < buf.len() && (0x20..=0x3f).contains(&buf[j]) {
             j += 1;
         }
         if j >= buf.len() {
@@ -889,21 +889,31 @@ fn strip_client_modes(data: &[u8], carry: &mut Vec<u8>) -> Vec<u8> {
             break;
         }
         let final_byte = buf[j];
-        if final_byte != b'h' && final_byte != b'l' {
-            out.extend_from_slice(&buf[i..=j]);
+        if !(0x40..=0x7e).contains(&final_byte) {
+            // Not a well-formed CSI; forward the ESC and keep scanning.
+            out.push(buf[i]);
+            i += 1;
+            continue;
+        }
+        let params = &buf[i + 2..j];
+        if final_byte == b't' && is_resize_report(params) {
             i = j + 1;
             continue;
         }
-        match without_client_modes(&buf[i + 3..j]) {
-            Some(kept) => {
-                // All-empty parameters carry no meaning; drop the sequence.
-                if kept.iter().any(|b| b.is_ascii_digit()) {
-                    out.extend_from_slice(b"\x1b[?");
-                    out.extend_from_slice(&kept);
-                    out.push(final_byte);
+        if (final_byte == b'h' || final_byte == b'l') && params.first() == Some(&b'?') {
+            match without_client_modes(&params[1..]) {
+                Some(kept) => {
+                    // All-empty parameters carry no meaning; drop the sequence.
+                    if kept.iter().any(|b| b.is_ascii_digit()) {
+                        out.extend_from_slice(b"\x1b[?");
+                        out.extend_from_slice(&kept);
+                        out.push(final_byte);
+                    }
                 }
+                None => out.extend_from_slice(&buf[i..=j]),
             }
-            None => out.extend_from_slice(&buf[i..=j]),
+        } else {
+            out.extend_from_slice(&buf[i..=j]);
         }
         i = j + 1;
     }
@@ -1513,7 +1523,7 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8) -> Result<()> {
         let mut mouse_state = mouse;
         let mut mouse_on = mouse & 0b111 != 0;
         let mut mouse_carry: Vec<u8> = Vec::new();
-        // Holds a split client-owned mode sequence between reads; see strip_client_modes.
+        // Holds a split client-owned mode sequence between reads; see strip_client_sequences.
         let mut mode_carry: Vec<u8> = Vec::new();
         loop {
             let mut read: u32 = 0;
@@ -1583,7 +1593,7 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8) -> Result<()> {
                     };
                     // Keep the terminal out of Win32 input mode, otherwise keys
                     // arrive as CSI reports instead of plain VT bytes.
-                    let data = strip_client_modes(&data, &mut mode_carry);
+                    let data = strip_client_sequences(&data, &mut mode_carry);
                     if !data.is_empty() {
                         // A cancelled console write must only end this thread,
                         // never panic the process.
@@ -1633,7 +1643,7 @@ fn attach(name: &str, pipe_out: &str, pipe_in: &str, mouse: u8) -> Result<()> {
 mod tests {
     use super::{
         filter_motion, image_paste_path, parse_paste_delay, parse_paste_trigger,
-        read_paste_frame, split_paste_triggers, strip_client_modes, strip_paste_triggers,
+        read_paste_frame, split_paste_triggers, strip_client_sequences, strip_paste_triggers,
         BracketedPaste, DetachDetector, PasteStep, Win32Detach, BRACKETED_PASTE_START,
         MAX_BRACKETED_PASTE, PASTE_TRIGGER,
     };
@@ -1753,7 +1763,7 @@ mod tests {
     fn win32_input_mode_request_is_dropped() {
         let mut carry = Vec::new();
         assert_eq!(
-            &strip_client_modes(b"a\x1b[?9001hb", &mut carry)[..],
+            &strip_client_sequences(b"a\x1b[?9001hb", &mut carry)[..],
             b"ab"
         );
         assert!(carry.is_empty());
@@ -1762,36 +1772,36 @@ mod tests {
     #[test]
     fn win32_input_mode_sequence_split_across_reads() {
         let mut carry = Vec::new();
-        assert_eq!(&strip_client_modes(b"a\x1b[?90", &mut carry)[..], b"a");
-        assert_eq!(&strip_client_modes(b"01hb", &mut carry)[..], b"b");
+        assert_eq!(&strip_client_sequences(b"a\x1b[?90", &mut carry)[..], b"a");
+        assert_eq!(&strip_client_sequences(b"01hb", &mut carry)[..], b"b");
         assert!(carry.is_empty());
     }
 
     #[test]
     fn win32_input_mode_sequence_split_at_final_byte() {
         let mut carry = Vec::new();
-        assert_eq!(&strip_client_modes(b"\x1b[?9001", &mut carry)[..], b"");
-        assert_eq!(&strip_client_modes(b"l", &mut carry)[..], b"");
+        assert_eq!(&strip_client_sequences(b"\x1b[?9001", &mut carry)[..], b"");
+        assert_eq!(&strip_client_sequences(b"l", &mut carry)[..], b"");
         assert!(carry.is_empty());
     }
 
     #[test]
     fn other_private_modes_survive_stripping() {
         let mut carry = Vec::new();
-        let out = strip_client_modes(b"\x1b[?1003h\x1b[?9001l\x1b[?25l", &mut carry);
+        let out = strip_client_sequences(b"\x1b[?1003h\x1b[?9001l\x1b[?25l", &mut carry);
         assert_eq!(&out[..], b"\x1b[?1003h\x1b[?25l");
     }
 
     #[test]
     fn trailing_escape_is_held_for_the_next_read() {
         let mut carry = Vec::new();
-        assert_eq!(&strip_client_modes(b"x\x1b", &mut carry)[..], b"x");
+        assert_eq!(&strip_client_sequences(b"x\x1b", &mut carry)[..], b"x");
         assert_eq!(&carry[..], b"\x1b");
         // The held ESC lets the filter see the sequence as a whole even when
         // the read boundary falls right after it. Alternate-screen switches are
         // forwarded, not stripped.
         assert_eq!(
-            &strip_client_modes(b"[?1049hy", &mut carry)[..],
+            &strip_client_sequences(b"[?1049hy", &mut carry)[..],
             b"\x1b[?1049hy"
         );
         assert!(carry.is_empty());
@@ -1801,7 +1811,7 @@ mod tests {
     fn alt_screen_switches_are_forwarded() {
         let mut carry = Vec::new();
         let data = b"a\x1b[?1049hb\x1b[?1049lc\x1b[?1047h\x1b[?47l";
-        let out = strip_client_modes(data, &mut carry);
+        let out = strip_client_sequences(data, &mut carry);
         assert_eq!(&out[..], data);
         assert!(carry.is_empty());
     }
@@ -1810,7 +1820,7 @@ mod tests {
     fn mixed_sequences_are_forwarded_unchanged() {
         let mut carry = Vec::new();
         let data = b"\x1b[?1049;1000h\x1b[?1002;47l";
-        let out = strip_client_modes(data, &mut carry);
+        let out = strip_client_sequences(data, &mut carry);
         assert_eq!(&out[..], data);
     }
 
@@ -1819,17 +1829,51 @@ mod tests {
         let seq = b"x\x1b[?1049hy";
         for split in 0..=seq.len() {
             let mut carry = Vec::new();
-            let mut out = strip_client_modes(&seq[..split], &mut carry);
-            out.extend_from_slice(&strip_client_modes(&seq[split..], &mut carry));
+            let mut out = strip_client_sequences(&seq[..split], &mut carry);
+            out.extend_from_slice(&strip_client_sequences(&seq[split..], &mut carry));
             assert_eq!(&out[..], seq, "split at byte {}", split);
         }
+    }
+
+    #[test]
+    fn conpty_resize_report_is_dropped() {
+        let mut carry = Vec::new();
+        let out = strip_client_sequences(b"a\x1b[8;39;120tb", &mut carry);
+        assert_eq!(&out[..], b"ab");
+        assert!(carry.is_empty());
+    }
+
+    #[test]
+    fn conpty_resize_report_with_pixel_size_is_dropped() {
+        let mut carry = Vec::new();
+        let out = strip_client_sequences(b"x\x1b[8;39;120;480;960ty", &mut carry);
+        assert_eq!(&out[..], b"xy");
+    }
+
+    #[test]
+    fn conpty_resize_report_split_across_reads_is_dropped() {
+        let seq = b"x\x1b[8;39;120ty";
+        for split in 0..=seq.len() {
+            let mut carry = Vec::new();
+            let mut out = strip_client_sequences(&seq[..split], &mut carry);
+            out.extend_from_slice(&strip_client_sequences(&seq[split..], &mut carry));
+            assert_eq!(&out[..], b"xy", "split at byte {}", split);
+        }
+    }
+
+    #[test]
+    fn other_window_operations_are_forwarded() {
+        let mut carry = Vec::new();
+        let data = b"\x1b[14;2t\x1b[?25l\x1b[8H";
+        let out = strip_client_sequences(data, &mut carry);
+        assert_eq!(&out[..], data);
     }
 
     #[test]
     fn non_private_sequences_are_untouched() {
         let mut carry = Vec::new();
         let data = b"\x1b[1;2H\x1b[?1;2c\x1b[1049h";
-        let out = strip_client_modes(data, &mut carry);
+        let out = strip_client_sequences(data, &mut carry);
         assert_eq!(&out[..], data);
         assert!(carry.is_empty());
     }
